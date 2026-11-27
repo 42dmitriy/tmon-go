@@ -1,0 +1,12 @@
+.tools/
+bin/
+data/
+.env
+.env.*
+*.env
+!.env.example
+*.torrent
+__pycache__/
+*.pyc
+config.json
+*.sqlite*

@@ -1,0 +1,27 @@
+[Unit]
+Description=External Byparr for TorrentMonitor
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=byparr
+Group=byparr
+WorkingDirectory=/opt/byparr
+EnvironmentFile=/etc/byparr/byparr.env
+Environment=HOME=/var/lib/byparr
+Environment=XDG_CACHE_HOME=/var/cache/byparr
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/byparr/.venv/bin/python /opt/byparr/main.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/byparr /var/cache/byparr
+
+[Install]
+WantedBy=multi-user.target
