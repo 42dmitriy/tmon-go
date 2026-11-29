@@ -61,6 +61,7 @@ set +a
 | `TMON_BROWSER` | Путь к Chromium только для явно включённого экспериментального режима |
 | `TMON_PROXY` | Необязательный прокси, например `socks5://127.0.0.1:9050` |
 | `TMON_PROXY_TELEGRAM` | Использовать тот же прокси для Telegram, по умолчанию `false` |
+| `TMON_PROXY_CHECK_URL` | Адрес проверки внешнего IP через прокси, по умолчанию `https://ifconfig.co/ip`; редактируется в панели |
 | `RUTRACKER_LOGIN` | Логин RuTracker |
 | `RUTRACKER_PASSWORD` | Пароль RuTracker |
 | `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота |

@@ -29,8 +29,11 @@ func TestSettingsUIBrowser(t *testing.T) {
 	if err := b.run(ctx, chromedp.EmulateViewport(1440, 1100), chromedp.Navigate(server.URL), chromedp.Click(`[data-view="settings"]`, chromedp.ByQuery), chromedp.Poll(`document.querySelector('#settings-save').disabled===false`, nil), chromedp.SetValue(`#cfg-tracker_login`, "updated", chromedp.ByQuery), chromedp.SetValue(`#cfg-proxy`, "socks5h://proxy.example:1080", chromedp.ByQuery), chromedp.SetValue(`#cfg-proxy_user`, "alice", chromedp.ByQuery), chromedp.SetValue(`#cfg-proxy_password`, "local-fixture-password", chromedp.ByQuery), chromedp.SetValue(`#cfg-interval`, "10m", chromedp.ByQuery), chromedp.Click(`#settings-save`, chromedp.ByQuery), chromedp.Poll(`document.querySelector('#settings-result').textContent.includes('сохранены и применены')`, nil)); err != nil {
 		t.Fatal(err)
 	}
+	if err := b.run(ctx, chromedp.Poll(`document.querySelector('#cfg-proxy_check_url').value==='https://ifconfig.co/ip'`, nil), chromedp.SetValue(`#cfg-proxy_check_url`, "https://ip.example/check?format=json", chromedp.ByQuery), chromedp.Click(`#settings-save`, chromedp.ByQuery), chromedp.Poll(`document.querySelector('#cfg-proxy_check_url').value==='https://ip.example/check?format=json' && document.querySelector('#settings-result').textContent.includes('сохранены и применены')`, nil)); err != nil {
+		t.Fatal(err)
+	}
 	a.configMu.RLock()
-	valid := a.config.TrackerLogin == "updated" && a.config.TrackerPassword == "retained-secret" && a.config.Interval == 10*time.Minute
+	valid := a.config.TrackerLogin == "updated" && a.config.TrackerPassword == "retained-secret" && a.config.Interval == 10*time.Minute && a.config.ProxyCheckURL == "https://ip.example/check?format=json"
 	a.configMu.RUnlock()
 	if !valid {
 		t.Fatal("editor did not apply settings")

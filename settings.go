@@ -41,12 +41,17 @@ func proxyURL(raw string) (*url.URL, error) {
 }
 
 func connectionValues(c Config) map[string]string {
+	checkURL := c.ProxyCheckURL
+	if checkURL == "" {
+		checkURL = "https://ifconfig.co/ip"
+	}
 	v := map[string]string{
 		"tracker_login": c.TrackerLogin, "tracker_password": c.TrackerPassword,
 		"byparr_url": c.ByparrURL, "byparr_timeout": c.ByparrTimeout.String(),
 		"telegram_token": c.TelegramToken, "telegram_chat": c.TelegramChat, "telegram_thread": strconv.FormatInt(c.TelegramThread, 10),
 		"qbit_url": c.QbitURL, "qbit_username": c.QbitUsername, "qbit_password": c.QbitPassword, "qbit_save_path": c.QbitSavePath, "qbit_category": c.QbitCategory, "qbit_paused": strconv.FormatBool(c.QbitPaused),
 		"interval": c.Interval.String(), "proxy": c.Proxy, "proxy_user": "", "proxy_password": "", "proxy_telegram": strconv.FormatBool(c.ProxyTelegram),
+		"proxy_check_url": checkURL,
 	}
 	if u, e := proxyURL(c.Proxy); e == nil && u != nil {
 		if u.User != nil {
@@ -71,6 +76,14 @@ func applySettings(c Config, v map[string]string) (Config, error) {
 		known[k] = value
 	}
 	v = known
+	c.ProxyCheckURL = strings.TrimSpace(v["proxy_check_url"])
+	if c.ProxyCheckURL == "" {
+		c.ProxyCheckURL = "https://ifconfig.co/ip"
+	}
+	check, e := url.Parse(c.ProxyCheckURL)
+	if e != nil || (check.Scheme != "http" && check.Scheme != "https") || check.Hostname() == "" || check.User != nil || check.Fragment != "" {
+		return c, fmt.Errorf("Адрес проверки IP: нужен URL http(s) без логина, пароля и фрагмента")
+	}
 	c.TrackerLogin = v["tracker_login"]
 	c.TrackerPassword = v["tracker_password"]
 	c.TelegramToken = v["telegram_token"]
@@ -285,6 +298,44 @@ func proxyTransport(raw string) (*http.Transport, error) {
 	return t, nil
 }
 
+func probeProxyIP(ctx context.Context, client *http.Client, address string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(attempt, http.MethodGet, address, nil)
+	if err != nil {
+		return "", fmt.Errorf("Некорректный адрес проверки IP")
+	}
+	req.Header.Set("User-Agent", "TorrentMonitor/0.1")
+	req.Header.Set("Accept", "text/plain, application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("Не удалось обратиться к адресу проверки через прокси. Проверьте DNS/AdGuard, адрес сервиса и настройки прокси.")
+	}
+	body, readErr := io.ReadAll(io.LimitReader(res.Body, 4097))
+	res.Body.Close()
+	cancel()
+	if res.StatusCode != 200 || readErr != nil || len(body) > 4096 {
+		return "", fmt.Errorf("Сервис проверки IP вернул ошибку или неполный ответ")
+	}
+	ip := strings.TrimSpace(string(body))
+	if strings.HasPrefix(ip, "{") {
+		var data struct {
+			IP string `json:"ip"`
+		}
+		if json.Unmarshal(body, &data) == nil {
+			ip = strings.TrimSpace(data.IP)
+		}
+	}
+	parsed := net.ParseIP(ip)
+	if parsed != nil && parsed.IsGlobalUnicast() && !parsed.IsPrivate() {
+		return parsed.String(), nil
+	}
+	return "", fmt.Errorf("Сервис проверки не вернул внешний IP. Укажите URL с IP в тексте или JSON с полем ip; проверьте DNS/AdGuard.")
+}
+
 func (a *App) testProxy(w http.ResponseWriter, r *http.Request) {
 	if a.config.Proxy == "" {
 		apiError(w, 400, "Сначала сохраните адрес прокси")
@@ -297,23 +348,11 @@ func (a *App) testProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	request, err := http.NewRequestWithContext(r.Context(), "GET", "https://api.ipify.org?format=json", nil)
+	address := connectionValues(a.config)["proxy_check_url"]
+	ip, err := probeProxyIP(r.Context(), client, address)
 	if err != nil {
-		apiError(w, 500, "Не удалось создать проверку")
+		apiError(w, 502, err.Error())
 		return
 	}
-	response, err := client.Do(request)
-	if err != nil {
-		apiError(w, 502, "Нет соединения через прокси. Проверьте адрес, авторизацию и доступ к HTTPS.")
-		return
-	}
-	defer response.Body.Close()
-	var data struct {
-		IP string `json:"ip"`
-	}
-	if response.StatusCode != 200 || json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&data) != nil || net.ParseIP(data.IP) == nil {
-		apiError(w, 502, "Через прокси получен некорректный ответ проверки IP")
-		return
-	}
-	reply(w, 200, map[string]string{"ip": data.IP})
+	reply(w, 200, map[string]string{"ip": ip, "source": address})
 }

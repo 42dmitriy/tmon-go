@@ -22,6 +22,7 @@ type Config struct {
 	TelegramThread                                                  int64
 	Interval                                                        time.Duration
 	ProxyTelegram                                                   bool
+	ProxyCheckURL                                                   string
 }
 
 func loadConfig() (Config, error) {
@@ -38,6 +39,7 @@ func loadConfig() (Config, error) {
 		"telegram_token": "TELEGRAM_BOT_TOKEN", "telegram_chat": "TELEGRAM_CHAT_ID", "telegram_thread": "TELEGRAM_THREAD_ID",
 		"qbit_url": "QBITTORRENT_URL", "qbit_username": "QBITTORRENT_USERNAME", "qbit_password": "QBITTORRENT_PASSWORD", "qbit_save_path": "QBITTORRENT_SAVE_PATH", "qbit_category": "QBITTORRENT_CATEGORY", "qbit_paused": "QBITTORRENT_PAUSED",
 		"interval": "TMON_INTERVAL", "proxy": "TMON_PROXY", "proxy_telegram": "TMON_PROXY_TELEGRAM",
+		"proxy_check_url": "TMON_PROXY_CHECK_URL",
 	}
 	for key, name := range keys {
 		if v := os.Getenv(name); v != "" {
