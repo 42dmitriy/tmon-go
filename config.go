@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -22,63 +21,49 @@ type Config struct {
 	TrackerLogin, TrackerPassword, TelegramToken, TelegramChat      string
 	TelegramThread                                                  int64
 	Interval                                                        time.Duration
+	ProxyTelegram                                                   bool
 }
 
 func loadConfig() (Config, error) {
-	c := Config{Addr: env("TMON_ADDR", "127.0.0.1:8080"), Password: os.Getenv("TMON_PASSWORD"), DataDir: env("TMON_DATA", "data"), BrowserPath: os.Getenv("TMON_BROWSER"), Proxy: os.Getenv("TMON_PROXY"), TrackerLogin: os.Getenv("RUTRACKER_LOGIN"), TrackerPassword: os.Getenv("RUTRACKER_PASSWORD"), TelegramToken: os.Getenv("TELEGRAM_BOT_TOKEN"), TelegramChat: os.Getenv("TELEGRAM_CHAT_ID")}
+	c := Config{Addr: env("TMON_ADDR", "127.0.0.1:8080"), Password: os.Getenv("TMON_PASSWORD"), DataDir: env("TMON_DATA", "data"), BrowserPath: os.Getenv("TMON_BROWSER"), MonitoringToken: os.Getenv("TMON_MONITORING_TOKEN"), Interval: 30 * time.Minute, ByparrTimeout: 120 * time.Second}
 	var err error
-	c.MonitoringToken = os.Getenv("TMON_MONITORING_TOKEN")
-	c.QbitURL = strings.TrimRight(os.Getenv("QBITTORRENT_URL"), "/")
-	c.QbitUsername = os.Getenv("QBITTORRENT_USERNAME")
-	c.QbitPassword = os.Getenv("QBITTORRENT_PASSWORD")
-	c.QbitSavePath = os.Getenv("QBITTORRENT_SAVE_PATH")
-	c.QbitCategory = os.Getenv("QBITTORRENT_CATEGORY")
-	c.QbitPaused, err = strconv.ParseBool(env("QBITTORRENT_PAUSED", "false"))
-	if err != nil {
-		return c, fmt.Errorf("QBITTORRENT_PAUSED must be true or false")
-	}
-	if c.QbitURL != "" {
-		u, e := url.Parse(c.QbitURL)
-		if e != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return c, fmt.Errorf("QBITTORRENT_URL must be an http(s) address without credentials or query")
-		}
-	}
-	if (c.QbitUsername == "") != (c.QbitPassword == "") {
-		return c, fmt.Errorf("set both QBITTORRENT_USERNAME and QBITTORRENT_PASSWORD")
-	}
 	c.EmbeddedBrowser, err = strconv.ParseBool(env("TMON_EMBEDDED_BROWSER", "false"))
 	if err != nil {
 		return c, fmt.Errorf("TMON_EMBEDDED_BROWSER must be true or false")
 	}
-	c.ByparrURL = strings.TrimRight(os.Getenv("TMON_BYPARR_URL"), "/")
-	if c.ByparrURL != "" {
-		u, e := url.Parse(c.ByparrURL)
-		if e != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.TrimRight(u.Path, "/") != "" {
-			return c, fmt.Errorf("TMON_BYPARR_URL must be a base http(s) address without credentials or /v1")
+	values := connectionValues(c)
+	keys := map[string]string{
+		"tracker_login": "RUTRACKER_LOGIN", "tracker_password": "RUTRACKER_PASSWORD",
+		"byparr_url": "TMON_BYPARR_URL", "byparr_timeout": "TMON_BYPARR_TIMEOUT",
+		"telegram_token": "TELEGRAM_BOT_TOKEN", "telegram_chat": "TELEGRAM_CHAT_ID", "telegram_thread": "TELEGRAM_THREAD_ID",
+		"qbit_url": "QBITTORRENT_URL", "qbit_username": "QBITTORRENT_USERNAME", "qbit_password": "QBITTORRENT_PASSWORD", "qbit_save_path": "QBITTORRENT_SAVE_PATH", "qbit_category": "QBITTORRENT_CATEGORY", "qbit_paused": "QBITTORRENT_PAUSED",
+		"interval": "TMON_INTERVAL", "proxy": "TMON_PROXY", "proxy_telegram": "TMON_PROXY_TELEGRAM",
+	}
+	for key, name := range keys {
+		if v := os.Getenv(name); v != "" {
+			values[key] = v
 		}
 	}
-	c.ByparrTimeout, err = time.ParseDuration(env("TMON_BYPARR_TIMEOUT", "120s"))
-	if err != nil || c.ByparrTimeout < time.Second || c.ByparrTimeout > 5*time.Minute {
-		return c, fmt.Errorf("TMON_BYPARR_TIMEOUT must be between 1s and 5m")
+	// Legacy environment URLs may contain userinfo; the editor uses separate fields.
+	if u, e := url.Parse(values["proxy"]); e == nil && u.User != nil {
+		values["proxy_user"] = u.User.Username()
+		values["proxy_password"], _ = u.User.Password()
+		u.User = nil
+		values["proxy"] = u.String()
 	}
-	if c.EmbeddedBrowser && c.ByparrURL != "" {
-		return c, fmt.Errorf("disable TMON_EMBEDDED_BROWSER when using external Byparr")
+	saved, err := readSettings(c.DataDir)
+	if err != nil {
+		return c, err
 	}
-	c.Interval, err = time.ParseDuration(env("TMON_INTERVAL", "30m"))
-	if err != nil || c.Interval < time.Minute {
-		return c, fmt.Errorf("TMON_INTERVAL must be at least 1m")
-	}
-	if v := os.Getenv("TELEGRAM_THREAD_ID"); v != "" {
-		c.TelegramThread, err = strconv.ParseInt(v, 10, 64)
-		if err != nil || c.TelegramThread <= 0 {
-			return c, fmt.Errorf("invalid TELEGRAM_THREAD_ID")
+	for k, v := range saved {
+		if _, ok := values[k]; !ok {
+			return c, fmt.Errorf("Unknown settings.json field")
 		}
+		values[k] = v
 	}
-	if (c.TrackerLogin == "") != (c.TrackerPassword == "") {
-		return c, fmt.Errorf("set both RUTRACKER_LOGIN and RUTRACKER_PASSWORD")
-	}
-	if (c.TelegramToken == "") != (c.TelegramChat == "") {
-		return c, fmt.Errorf("set both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
+	c, err = applySettings(c, values)
+	if err != nil {
+		return c, err
 	}
 	host, _, err := net.SplitHostPort(c.Addr)
 	if err != nil {
@@ -95,6 +80,7 @@ func loadConfig() (Config, error) {
 	}
 	return c, nil
 }
+
 func env(k, fallback string) string {
 	if v := os.Getenv(k); v != "" {
 		return v

@@ -136,6 +136,8 @@ func (a *App) signalClient() {
 	}
 }
 func (a *App) deliverClient(ctx context.Context) {
+	a.configMu.RLock()
+	defer a.configMu.RUnlock()
 	if a.qbit == nil {
 		return
 	}

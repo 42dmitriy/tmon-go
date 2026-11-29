@@ -26,6 +26,7 @@ import (
 var web embed.FS
 
 type App struct {
+	configMu   sync.RWMutex
 	qbit       *QBittorrent
 	clientWake chan struct{}
 	clientMu   sync.Mutex
@@ -45,6 +46,8 @@ func (a *App) logError(err error) {
 	}
 }
 func (a *App) check(ctx context.Context) {
+	a.configMu.RLock()
+	defer a.configMu.RUnlock()
 	if !a.running.CompareAndSwap(false, true) {
 		return
 	}
@@ -134,16 +137,24 @@ func (a *App) check(ctx context.Context) {
 	}
 }
 func (a *App) worker(ctx context.Context) {
-	ticker := time.NewTicker(a.config.Interval)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			a.check(ctx)
+			a.configMu.RLock()
+			interval := a.config.Interval
+			a.configMu.RUnlock()
+			if time.Since(last) >= interval {
+				a.check(ctx)
+				last = time.Now()
+			}
 		case <-a.run:
 			a.check(ctx)
+			last = time.Now()
 		}
 	}
 }
@@ -183,6 +194,9 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 func (a *App) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) { a.settingsView(w) })
+	mux.HandleFunc("PUT /api/settings", a.updateSettings)
+	mux.HandleFunc("POST /api/proxy/test", a.testProxy)
 	mux.HandleFunc("GET /api/monitoring", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -385,6 +399,13 @@ func (a *App) handler() http.Handler {
 		w.Write(data)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.configMu.RLock()
+		readLocked := true
+		defer func() {
+			if readLocked {
+				a.configMu.RUnlock()
+			}
+		}()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -426,6 +447,15 @@ func (a *App) handler() http.Handler {
 				return
 			}
 		}
+		if r.URL.Path == "/api/settings" && r.Method == http.MethodPut {
+			a.configMu.RUnlock()
+			readLocked = false
+			if !a.configMu.TryLock() {
+				apiError(w, 409, "Идёт проверка или отправка. Дождитесь завершения и сохраните настройки повторно.")
+				return
+			}
+			defer a.configMu.Unlock()
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -442,12 +472,16 @@ func main() {
 	}
 	defer store.Close()
 	b := &Browser{config: c, parent: ctx}
-	defer b.close()
 	tracker, err := newTracker(c, b)
 	if err != nil {
 		log.Fatal("invalid tracker proxy configuration")
 	}
-	a := &App{config: c, store: store, browser: b, tracker: tracker, run: make(chan struct{}, 1), telegram: &Telegram{token: c.TelegramToken, chat: c.TelegramChat, thread: c.TelegramThread, client: &http.Client{Timeout: 20 * time.Second}}}
+	a := &App{config: c, store: store, browser: b, tracker: tracker, run: make(chan struct{}, 1)}
+	a.telegram, err = newTelegram(c)
+	if err != nil {
+		log.Fatal("invalid Telegram proxy configuration")
+	}
+	defer func() { a.browser.close() }()
 	workerDone := make(chan struct{})
 	a.qbit = newQBittorrent(c)
 	a.clientWake = make(chan struct{}, 1)

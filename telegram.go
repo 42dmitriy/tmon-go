@@ -15,6 +15,18 @@ type Telegram struct {
 	client                *http.Client
 }
 
+func newTelegram(c Config) (*Telegram, error) {
+	proxy := ""
+	if c.ProxyTelegram {
+		proxy = c.Proxy
+	}
+	transport, err := proxyTransport(proxy)
+	if err != nil {
+		return nil, err
+	}
+	return &Telegram{token: c.TelegramToken, chat: c.TelegramChat, thread: c.TelegramThread, client: &http.Client{Transport: transport, Timeout: 20 * time.Second}}, nil
+}
+
 func (t *Telegram) enabled() bool { return t.token != "" && t.chat != "" }
 func (t *Telegram) send(ctx context.Context, text string) (time.Duration, error) {
 	if !t.enabled() {
@@ -57,6 +69,8 @@ func (t *Telegram) send(ctx context.Context, text string) (time.Duration, error)
 	return 0, nil
 }
 func (a *App) deliver(ctx context.Context) {
+	a.configMu.RLock()
+	defer a.configMu.RUnlock()
 	if !a.telegram.enabled() {
 		return
 	}

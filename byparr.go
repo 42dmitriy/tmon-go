@@ -13,6 +13,7 @@ import (
 )
 
 type Byparr struct {
+	proxy    string
 	endpoint string
 	timeout  time.Duration
 	client   *http.Client
@@ -42,7 +43,7 @@ func newByparr(c Config) *Byparr {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	return &Byparr{endpoint: strings.TrimRight(c.ByparrURL, "/") + "/v1", timeout: timeout, client: &http.Client{Transport: transport, Timeout: timeout + 10*time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Byparr{proxy: c.Proxy, endpoint: strings.TrimRight(c.ByparrURL, "/") + "/v1", timeout: timeout, client: &http.Client{Transport: transport, Timeout: timeout + 10*time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 func (b *Byparr) get(ctx context.Context, link string) (ByparrSolution, error) {
 	var result struct {
@@ -55,6 +56,20 @@ func (b *Byparr) get(ctx context.Context, link string) (ByparrSolution, error) {
 		return result.Solution, fmt.Errorf("не удалось создать запрос Byparr")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if u, e := proxyURL(b.proxy); e != nil {
+		return result.Solution, fmt.Errorf("Некорректный прокси Byparr")
+	} else if u != nil {
+		if u.User != nil {
+			req.Header.Set("X-Proxy-Username", u.User.Username())
+			p, _ := u.User.Password()
+			req.Header.Set("X-Proxy-Password", p)
+		}
+		u.User = nil
+		if u.Scheme == "socks5h" {
+			u.Scheme = "socks5"
+		}
+		req.Header.Set("X-Proxy-Server", u.String())
+	}
 	res, err := b.client.Do(req)
 	if err != nil {
 		return result.Solution, fmt.Errorf("внешний Byparr недоступен или превысил время ожидания")

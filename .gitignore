@@ -9,4 +9,5 @@ data/
 __pycache__/
 *.pyc
 config.json
+settings.json
 *.sqlite*

@@ -162,13 +162,9 @@ type Tracker struct {
 }
 
 func newTracker(c Config, b *Browser) (*Tracker, error) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if c.Proxy != "" {
-		u, err := url.Parse(c.Proxy)
-		if err != nil {
-			return nil, err
-		}
-		transport.Proxy = http.ProxyURL(u)
+	transport, err := proxyTransport(c.Proxy)
+	if err != nil {
+		return nil, err
 	}
 	jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
 	if err != nil {

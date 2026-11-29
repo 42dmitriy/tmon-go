@@ -17,6 +17,7 @@ $files = [ordered]@{
     'BYPARR-LXC.md' = 'docs\BYPARR-LXC.md'
     'MONITORING.md' = 'docs\MONITORING.md'
     'QBITTORRENT.md' = 'docs\QBITTORRENT.md'
+    'SETTINGS.md' = 'docs\SETTINGS.md'
 }
 $archiveFiles = @()
 $checksums = @()
