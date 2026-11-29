@@ -141,6 +141,89 @@ func TestQbitWrongPasswordIsRedactedAndRateLimited(t *testing.T) {
 		t.Fatal("wrong credentials were repeatedly sent")
 	}
 }
+
+func TestQbitModernLoginAndUploadNoContent(t *testing.T) {
+	hash, _ := torrentInfoHash(fixtureTorrent)
+	logins, uploads := 0, 0
+	present := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/auth/login" {
+			logins++
+			r.ParseForm()
+			if r.Form.Get("username") != "user" || r.Form.Get("password") != "private&password" {
+				t.Error("credentials not sent correctly")
+			}
+			http.SetCookie(w, &http.Cookie{Name: "QBT_SID_8081", Value: "modern-session", Path: "/"})
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		cookie, err := r.Cookie("QBT_SID_8081")
+		if err != nil || cookie.Value != "modern-session" {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v2/app/version":
+			w.Write([]byte("v5.3.0"))
+		case "/api/v2/torrents/info":
+			if present {
+				reply(w, 200, []map[string]string{{"hash": hash}})
+			} else {
+				w.Write([]byte("[]"))
+			}
+		case "/api/v2/torrents/add":
+			uploads++
+			present = true
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	q := newQBittorrent(Config{QbitURL: server.URL, QbitUsername: "user", QbitPassword: "private&password"})
+	if version, err := q.check(context.Background()); err != nil || version != "v5.3.0" {
+		t.Fatal("204 login rejected", version, err)
+	}
+	if result, err := q.add(context.Background(), fixtureTorrent); err != nil || result.Hash != hash {
+		t.Fatal("modern upload failed", result, err)
+	}
+	if result, err := q.add(context.Background(), fixtureTorrent); err != nil || !result.AlreadyPresent {
+		t.Fatal("duplicate not detected", result, err)
+	}
+	if logins != 1 || uploads != 1 {
+		t.Fatal("session not reused or duplicate uploaded", logins, uploads)
+	}
+}
+
+func TestQbitNoContentLoginDoesNotProveAPIAuthentication(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/auth/login" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	q := newQBittorrent(Config{QbitURL: server.URL, QbitUsername: "user", QbitPassword: "password"})
+	if _, err := q.check(context.Background()); err == nil {
+		t.Fatal("login status accepted without usable API session")
+	}
+}
+
+func TestQbitModernBadCredentialsRateLimited(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(http.StatusUnauthorized) }))
+	defer server.Close()
+	q := newQBittorrent(Config{QbitURL: server.URL, QbitUsername: "user", QbitPassword: "private-password"})
+	for i := 0; i < 2; i++ {
+		if _, err := q.check(context.Background()); !errors.Is(err, errQbitAuth) {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Fatal("modern bad credentials were retried repeatedly")
+	}
+}
 func TestQbitRenewsExpiredSession(t *testing.T) {
 	logins := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

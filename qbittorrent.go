@@ -86,7 +86,11 @@ func (q *QBittorrent) login(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
-	if status != 200 || strings.TrimSpace(string(body)) != "Ok." {
+	// Older Web API versions return 200 + Ok.; modern versions return 204.
+	// The next authenticated API request still has to succeed with the cookie jar.
+	legacyOK := status == http.StatusOK && strings.TrimSpace(string(body)) == "Ok."
+	modernOK := status == http.StatusNoContent && len(bytes.TrimSpace(body)) == 0
+	if !legacyOK && !modernOK {
 		q.authenticated = false
 		q.authFailedAt = time.Now()
 		return errQbitAuth
